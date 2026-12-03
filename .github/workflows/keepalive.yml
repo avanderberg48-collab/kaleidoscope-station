@@ -1,10 +1,12 @@
-name: Wake the station on demand
+name: Keep the station awake
 
-# The station now sleeps when nobody broadcasts, so no free hours are used while
-# the DJ is off air. The DJ app wakes it when the DJ presses Go on air.
-# This workflow is manual only: run it if the station ever needs a wake-up without the app.
+# Die gratis gasheer slaap ná 15 minute sonder verkeer. Hierdie taak vra elke
+# vyf minute die permanente skakel waar die stasie nou is en maak net daardie
+# een wakker, sodat die ander rekeninge se ure nie opgebruik word nie.
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 jobs:
@@ -14,10 +16,19 @@ jobs:
       - name: Wake and check the station
         run: |
           set -e
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            code=$(curl -s -o /tmp/np.json -w "%{http_code}" --max-time 60 https://kaleidoscope-online-za3k.onrender.com/np || true)
+          host=$(curl -s -o /dev/null -w "%{redirect_url}" --max-time 60 "https://superagent-269bfe30.base44.app/functions/kaleidoscopeRadio?go=stream" || true)
+          host=$(printf '%s' "$host" | sed 's#/stream$##')
+          echo "active host: ${host:-none}"
+          if [ -z "$host" ]; then echo "no host yet, the station is starting"; exit 0; fi
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/np.json -w "%{http_code}" --max-time 90 "$host/np" || true)
             echo "attempt $i -> HTTP $code"
-            if [ "$code" = "200" ]; then cat /tmp/np.json; echo; exit 0; fi
-            sleep 15
+            if [ "$code" = "200" ]; then
+              cat /tmp/np.json
+              echo
+              exit 0
+            fi
+            sleep 20
           done
           echo "station did not answer yet"
+          exit 0
