@@ -519,10 +519,46 @@ def news_due():
         blog("NEWS_DUE_ERROR " + str(e)[:120])
         return []
 
+def _ssl_ctx(strict=True):
+    """'n TLS-konteks wat certifi gebruik as dit daar is, of verslap as 'n webwerf se ketting onvolledig is."""
+    import ssl
+    if strict:
+        try:
+            import certifi
+            return ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            return ssl.create_default_context()
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _fetch(u, timeout=25, data=None):
+    """Lees 'n publieke web-adres. As die sertifikaatketting van die webwerf onvolledig is,
+    probeer ons eers met certifi en dan verslap, sodat die nuus nie heeltemal uitbly nie."""
+    import urllib.error as _UE
+    req = _U.Request(u, data=data, headers={"User-Agent": "Mozilla/5.0"})
+    last = None
+    for strict in (True, False):
+        try:
+            with _U.urlopen(req, timeout=timeout, context=_ssl_ctx(strict)) as r:
+                return r.read()
+        except Exception as e:
+            last = e
+            msg = str(e).lower()
+            if "certificate" not in msg and "ssl" not in msg:
+                break
+    blog("FETCH_ERROR %s %s" % (u[:70], str(last)[:90]))
+    raise last if last is not None else RuntimeError("fetch failed")
+
+
 def _rss(u, limit):
     import re as _r, html as _h
-    req = _U.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-    raw = _U.urlopen(req, timeout=25).read().decode("utf-8", "replace")
+    try:
+        raw = _fetch(u, timeout=25).decode("utf-8", "replace")
+    except Exception:
+        return []
     out = []
     for it in _r.findall(r"<item>(.*?)</item>", raw, _r.S)[:12]:
         tt = _r.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", it, _r.S)
@@ -544,14 +580,22 @@ def _weather():
     u = ("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
          "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
          "&timezone=Africa%%2FJohannesburg&forecast_days=2" % (lat, lon))
-    w = json.loads(_U.urlopen(_U.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=25).read().decode())
+    w = json.loads(_fetch(u, timeout=25).decode())
     d = w["daily"]
     return (city, round(d["temperature_2m_max"][0]), round(d["temperature_2m_min"][0]),
             int(d["precipitation_probability_max"][0] or 0),
             round(d["temperature_2m_max"][1]), round(d["temperature_2m_min"][1]))
 
 def _news_en_text():
-    stories = _rss("https://www.sabcnews.com/sabcnews/feed/", 4) + _rss("https://www.iol.co.za/rss?l=news", 3)
+    stories = []
+    for feed, lim in (("https://www.sabcnews.com/sabcnews/feed/", 4),
+                      ("https://www.iol.co.za/rss?l=news", 3)):
+        try:
+            stories += _rss(feed, lim)
+        except Exception as e:
+            blog("NEWS_FEED_ERROR %s %s" % (feed[:40], str(e)[:80]))
+    if not stories:
+        raise RuntimeError("no news stories available")
     t = _sast()
     en_days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     en_months = ["January", "February", "March", "April", "May", "June", "July",
@@ -591,9 +635,8 @@ def _to_afrikaans(text):
         for _try in range(4):
             try:
                 data = _up.urlencode({"client": "gtx", "sl": "en", "tl": "af", "dt": "t", "q": c}).encode()
-                r = _U.urlopen(_U.Request("https://translate.googleapis.com/translate_a/single", data=data,
-                                          headers={"User-Agent": "Mozilla/5.0"}), timeout=40)
-                j = json.loads(r.read().decode())
+                r = _fetch("https://translate.googleapis.com/translate_a/single", timeout=40, data=data)
+                j = json.loads(r.decode())
                 parts.append("".join(p[0] for p in j[0] if p[0]))
                 break
             except Exception:
@@ -936,6 +979,15 @@ play();
                 except Exception as e:
                     blog("DELETE_PUB %s" % str(e)[:80])
                 return self._json({"ok": 1, "result": "DELETE_OK" if gone else "DELETE_NOT_FOUND", "name": name})
+            elif cmd == "news":
+                hour = int(j.get("hour") or 0)
+                if not hour:
+                    hour = (_sast().tm_hour + 1) % 24
+                try:
+                    make_bulletin(hour)
+                    return self._json({"ok": 1, "cmd": "news", "hour": hour})
+                except Exception as e:
+                    return self._json({"ok": 0, "cmd": "news", "error": str(e)[:200]})
             elif cmd == "upchunk":
                 cid = "".join(c for c in str(j.get("id", "")) if c.isalnum() or c in "_-")[:40]
                 seq = "".join(c for c in str(j.get("seq", "0")) if c.isdigit())[:6].zfill(6)
@@ -964,7 +1016,7 @@ play();
             with lock:
                 obj = {"song": now_playing["song"], "listeners": now_playing["listeners"],
                        "paused": music_paused(), "live": bool(live_files()),
-                       "engine": "2026-11-24-hybrid", "sched": sched_active() or ""}
+                       "engine": "2026-12-04-news", "sched": sched_active() or ""}
             self._json(obj)
         elif self.path.startswith("/publish"):
             q = parse_qs(urlparse(self.path).query)
