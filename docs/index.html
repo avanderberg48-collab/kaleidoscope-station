@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kaleidoscope Online - radio for blind listeners</title>
+<meta name="description" content="Kaleidoscope Online is an internet radio station for blind and visually impaired listeners in South Africa and overseas. Listen live, free, in any radio app.">
+<meta property="og:title" content="Kaleidoscope Online">
+<meta property="og:description" content="Radio for blind people, in South Africa and overseas.">
+<meta property="og:image" content="logo.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="logo-small.png">
+<style>
+  :root { --bg:#101828; --card:#182437; --cyan:#7ee0ff; --yellow:#ffd166; --text:#eaf4ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:Verdana,Geneva,sans-serif; line-height:1.6; }
+  header { text-align:center; padding:36px 16px 8px; }
+  header img { width:150px; height:150px; border-radius:20px; }
+  h1 { font-size:38px; margin:18px 0 6px; color:var(--cyan); }
+  .tag { font-size:20px; color:var(--yellow); margin:0 0 26px; }
+  main { max-width:720px; margin:0 auto; padding:0 18px 60px; }
+  .card { background:var(--card); border-radius:18px; padding:22px; margin:18px 0; }
+  button { font-size:24px; font-weight:bold; padding:22px 34px; width:100%; border:none; border-radius:16px;
+           background:var(--cyan); color:#0a1120; cursor:pointer; }
+  button:focus-visible, a:focus-visible { outline:4px solid var(--yellow); outline-offset:3px; }
+  button.stop { background:var(--yellow); }
+  h2 { font-size:22px; color:var(--cyan); margin:0 0 10px; }
+  .np { font-size:18px; color:#cfe9ff; margin-top:16px; }
+  code { background:#0b1220; padding:3px 7px; border-radius:6px; word-break:break-all; font-size:14px; }
+  ul { padding-left:22px; }
+  li { margin:6px 0; }
+  a { color:var(--cyan); }
+  .hint { color:#a9c2da; font-size:15px; }
+  footer { text-align:center; color:#8fa8c0; font-size:14px; padding:26px 16px 50px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="Kaleidoscope Online logo">
+  <h1>Kaleidoscope Online</h1>
+  <p class="tag">Radio for blind people, in South Africa and overseas</p>
+</header>
+
+<main>
+  <div class="card">
+    <h2>Listen live</h2>
+    <button id="play" type="button" aria-describedby="np">Play the station</button>
+    <p class="np" id="np" role="status" aria-live="polite">Press the button to start listening.</p>
+    <audio id="audio" preload="none" src="https://superagent-269bfe30.base44.app/functions/kaleidoscopeRadio?go=stream"></audio>
+  </div>
+
+  <div class="card">
+    <h2>In your own radio app</h2>
+    <p>Add this address as a custom station in any internet radio app, including TuneIn, myTuner and VLC:</p>
+    <p><code>https://superagent-269bfe30.base44.app/functions/kaleidoscopeRadio?go=stream</code></p>
+    <p class="hint">The address always points at whichever server is on air, so it keeps working when the station moves.</p>
+  </div>
+
+  <div class="card">
+    <h2>What is on</h2>
+    <ul>
+      <li><strong>07:00</strong> Assisonserk, the Afrikaans radio drama</li>
+      <li><strong>09:00 weekdays</strong> Die Bankroof</li>
+      <li><strong>10:00 to 10:30</strong> The Afrikaans book</li>
+      <li><strong>09:30 to 10:00 Fridays</strong> The Afrikaans space programme</li>
+      <li><strong>News</strong> at 06:00, 07:00 and 08:00, then hourly from 11:00 to 21:00 on weekdays, with weather. No news on weekends.</li>
+      <li><strong>Music</strong> the rest of the day, including a library of more than a thousand songs</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>About the station</h2>
+    <p>Kaleidoscope Online is a small independent internet station made for people who listen rather than watch.
+       Everything is spoken clearly, described properly, and never relies on a picture on a screen.
+       It is free, it has no adverts, and it plays around the clock.</p>
+    <p class="hint">Broadcast from South Africa. Music, drama, books, news and the weather.</p>
+  </div>
+</main>
+
+<footer>
+  <p>Kaleidoscope Online &middot; <span id="year"></span></p>
+</footer>
+
+<script>
+  var audio = document.getElementById('audio');
+  var button = document.getElementById('play');
+  var np = document.getElementById('np');
+  var playing = false;
+
+  function setPlaying(value) {
+    playing = value;
+    button.textContent = playing ? 'Stop the station' : 'Play the station';
+    button.className = playing ? 'stop' : '';
+    button.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  }
+
+  button.addEventListener('click', function () {
+    if (playing) {
+      audio.pause();
+      audio.src = audio.src;
+      setPlaying(false);
+      np.textContent = 'Stopped.';
+      return;
+    }
+    np.textContent = 'Connecting to the station, please wait.';
+    audio.play().then(function () {
+      setPlaying(true);
+      np.textContent = 'You are listening to Kaleidoscope Online.';
+    }).catch(function () {
+      np.textContent = 'The station could not start. Please try again in a moment.';
+      setPlaying(false);
+    });
+  });
+
+  audio.addEventListener('error', function () {
+    if (!playing) return;
+    np.textContent = 'The stream stopped. Press play to reconnect.';
+    setPlaying(false);
+  });
+
+  function refreshNowPlaying() {
+    fetch('https://kaleidoscope-online-2.onrender.com/np', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!playing) return;
+        var song = data && data.song ? data.song : 'Kaleidoscope Online';
+        var listeners = data && typeof data.listeners === 'number' ? data.listeners : 0;
+        np.textContent = 'Now playing: ' + song + '. ' + listeners + ' listeners with you.';
+      })
+      .catch(function () { });
+  }
+
+  setPlaying(false);
+  document.getElementById('year').textContent = new Date().getFullYear();
+  setInterval(refreshNowPlaying, 30000);
+</script>
+</body>
+</html>
