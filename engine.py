@@ -303,7 +303,7 @@ def _dj_restore():
         age = time.time() - time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
     except Exception:
         age = 0
-    if age < 0 or age > 1800:
+    if age < 0 or age > 600:
         return False
     try:
         open(PAUSEDF, "w").close()
@@ -322,6 +322,10 @@ def music_paused():
             if not live_files() and (time.time() - os.path.getmtime(PAUSEDF)) > 1200:
                 os.remove(PAUSEDF)
                 blog("STALE_PAUSE_CLEARED")
+                try:
+                    _dj_push(False)
+                except Exception:
+                    pass
                 return False
         except Exception:
             pass
@@ -1489,28 +1493,7 @@ def _producer_body():
                     save_np()
                 # stream the hold-silence in small slices so a live microphone is picked up
                 # within a fraction of a second instead of waiting for a whole file
-                try:
-                    br = bitrate_of(SILENCE)
-                    slicebytes = max(2048, int(br / 16))  # about a quarter of a second
-                    total = os.path.getsize(SILENCE)
-                    pos = 0
-                    while music_paused() or mic_programme() or (time.time() - START_TS) < 12:
-                        if live_files():
-                            _send_live(burst)
-                            pos = 0
-                            continue
-                        if pos >= total:
-                            pos = 0
-                        with open(SILENCE, "rb") as f:
-                            f.seek(pos)
-                            d = f.read(slicebytes)
-                        if not d:
-                            pos = 0
-                            continue
-                        pos += len(d)
-                        paced_broadcast(d, br, burst)
-                except Exception:
-                    pass
+                pump_hold_silence(burst)
             continue
         songs = library()
         songs, prog_only, prog_until = filter_program(songs)
@@ -1693,6 +1676,43 @@ def _producer_body():
             except Exception:
                 continue
 
+
+
+def _hold_silence_bytes():
+    """Stilte vir die DJ hold. Eers die lêer, anders die ingeboude MP3, anders niks."""
+    try:
+        with open(SILENCE, "rb") as f:
+            data = f.read()
+        if len(data) > 2000:
+            return data
+    except Exception:
+        pass
+    try:
+        import base64
+        return base64.b64decode(SILENT_MP3_B64)
+    except Exception:
+        return b""
+
+
+def pump_hold_silence(burst):
+    """Speel stilte tydens 'n DJ hold, selfs as die skyf nie skryfbaar is nie."""
+    data = _hold_silence_bytes()
+    if not data:
+        time.sleep(0.5)
+        return
+    br = 128000
+    slicebytes = max(2048, int(br / 16))
+    pos = 0
+    while music_paused() or mic_programme() or (time.time() - START_TS) < 12:
+        if live_files():
+            _send_live(burst)
+            pos = 0
+            continue
+        if pos >= len(data):
+            pos = 0
+        d = data[pos:pos + slicebytes]
+        pos += len(d)
+        paced_broadcast(d, br, burst)
 
 
 def producer_loop():
