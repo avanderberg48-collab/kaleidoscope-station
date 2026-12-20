@@ -1,0 +1,22 @@
+name: Station watchdog
+
+# Elke vyf minute: is daar regtig klank op die stasie? Indien nie, maak die
+# DJ-hold skoon en herbegin die bediener. Sodoende bly die stasie aan die gang
+# sonder dat iemand dit self moet raaksien.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the audio and fix it if it is quiet
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+        run: python3 scripts/watchdog.py
