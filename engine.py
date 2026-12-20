@@ -110,6 +110,18 @@ def save_np():
         pass
 
 _br_cache = {}
+_LAST_ERR = {"msg": "", "at": 0.0}
+
+
+def note_err(msg):
+    """Hou die laaste fout by sodat /diag dit kan wys, sonder om die log te oorstroom."""
+    try:
+        _LAST_ERR["msg"] = str(msg)[:300]
+        _LAST_ERR["at"] = time.time()
+    except Exception:
+        pass
+
+
 def bitrate_of(path):
     try:
         if path in _br_cache and _br_cache.get(path + "_size") == os.path.getsize(path):
@@ -222,8 +234,13 @@ def open_media(name):
         return open(p, "rb")
     u = manifest().get(name)
     if not u:
+        note_err("no link for " + name)
         raise IOError("not found: " + name)
-    return RemoteFile(u)
+    try:
+        return RemoteFile(u)
+    except Exception as e:
+        note_err("remote open failed for " + name + ": " + str(e)[:120])
+        raise
 
 
 def library():
@@ -242,6 +259,7 @@ def live_files():
         return []
 
 START_TS = time.time()
+_SCHED_WARN = [0.0]
 PAUSEDF = RADIO + "/.paused"
 LASTLIVE = RADIO + "/.lastlive"
 SILENCE = MUSIC + "/silence.mp3"
@@ -1057,6 +1075,27 @@ play();
                 return self._json({"ok": 0, "error": "no name"})
             publish_bg(nm)
             return self._json({"ok": 1, "queued": nm})
+        elif self.path.startswith("/diag"):
+            out = {"engine": "2026-12-20-fix", "now_sast": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "songs": len(library()), "paused": music_paused(),
+                   "mic_programme": mic_programme(), "live": bool(live_files()),
+                   "last_error": _LAST_ERR.get("msg", ""), "last_error_at": _LAST_ERR.get("at", 0),
+                   "silence_bytes": len(_hold_silence_bytes()),
+                   "sample_ok": False, "sample_err": ""}
+            try:
+                songs = library()
+                if songs:
+                    with open_media(songs[0]) as f:
+                        out["sample_ok"] = len(f.read(4096)) > 0
+            except Exception as e:
+                out["sample_err"] = str(e)[:160]
+            body = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path.startswith("/log"):
             try:
                 lines = open(BREAKLOG, encoding="utf-8", errors="replace").read().splitlines()[-60:]
@@ -1505,7 +1544,11 @@ def _producer_body():
                 prog_only = schedp
             else:
                 # nothing filed under this program prefix: never leave the station silent
-                blog("SCHED_EMPTY " + schedp)
+                _now = time.time()
+                if _now - _SCHED_WARN[0] > 60:
+                    _SCHED_WARN[0] = _now
+                    blog("SCHED_EMPTY " + schedp)
+                    note_err("programme " + schedp + " has no songs in the library")
                 schedp = None
         if not songs:
             if live_files():
@@ -1625,7 +1668,10 @@ def _producer_body():
                 with lock:
                     now_playing["song"] = pretty(s)
                     save_np()
-                br = bitrate_of(path)
+                try:
+                    br = bitrate_of(path)
+                except Exception:
+                    br = 128000
                 amount = max(2048, int(br / 4))
                 pos = 0
                 f = open_media(s)
