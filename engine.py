@@ -929,10 +929,24 @@ play();
             q = parse_qs(u.query)
             name = (q.get("name", ["upload.mp3"])[0] or "upload.mp3")
             name = "".join(c for c in name if c.isalnum() or c in "._- ")[:90]
-            dest = os.path.join(INCOMING, name)
-            with open(dest, "wb") as f:
+            if not name.lower().endswith((".mp3", ".wav")):
+                name += ".mp3"
+            dest = os.path.join(MUSIC, name)
+            part = dest + ".part"
+            with open(part, "wb") as f:
                 f.write(body)
-            return self._json({"ok": 1, "saved": name, "size": len(body)})
+            os.replace(part, dest)
+            play = str(q.get("play", ["1"])[0]).lower() not in ("0", "false", "no")
+            if play:
+                try:
+                    with open(PLAYNOWF, "w") as f:
+                        f.write(name)
+                    open(SKIPF, "w").close()
+                except Exception:
+                    pass
+            blog("UPLOAD " + name + " " + str(len(body)))
+            return self._json({"ok": 1, "saved": name, "size": len(body),
+                               "in_library": name in library(), "playing": play})
         if u.path != "/ctl":
             self.send_response(404); self.end_headers(); return
         try:
