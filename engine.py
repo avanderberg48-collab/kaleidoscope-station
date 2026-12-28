@@ -936,6 +936,11 @@ play();
             with open(part, "wb") as f:
                 f.write(body)
             os.replace(part, dest)
+            # hou die opname: stuur dit na GitHub sodat dit 'n herbegin oorleef
+            try:
+                threading.Thread(target=publish_bg, args=(name,), daemon=True).start()
+            except Exception:
+                pass
             play = str(q.get("play", ["0"])[0]).lower() in ("1", "true", "yes", "now")
             if play:
                 try:
