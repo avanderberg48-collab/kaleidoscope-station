@@ -936,7 +936,7 @@ play();
             with open(part, "wb") as f:
                 f.write(body)
             os.replace(part, dest)
-            play = str(q.get("play", ["1"])[0]).lower() not in ("0", "false", "no")
+            play = str(q.get("play", ["0"])[0]).lower() in ("1", "true", "yes", "now")
             if play:
                 try:
                     with open(PLAYNOWF, "w") as f:
