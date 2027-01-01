@@ -727,6 +727,15 @@ def say_text(text, kind, path, fallback_voice, fallback_rate="0%"):
         blog("POOL_TTS_FALLBACK %s %s" % (kind, str(e)[:80]))
     _tts(text, fallback_voice, path, fallback_rate)
 
+def _norm_voice(src, dst):
+    """Decode one voice clip to a plain 44.1 kHz mono mp3 so two clips always join cleanly."""
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vn",
+                    "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "64k", dst],
+                   timeout=600, check=True)
+    return os.path.exists(dst) and os.path.getsize(dst) > 1000
+
+
 def make_bulletin(hour):
     """Build the Afrikaans and English bulletin and store it as this hour's file."""
     name = news_file(hour)
@@ -741,15 +750,35 @@ def make_bulletin(hour):
     say_text(af, "af-news", afp, "af-ZA-AdriNeural", "-2%")
     say_text(en, "en-news", enp, "en-ZA-LeahNeural", "+2%")
     import subprocess
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", afp, "-i", enp,
-                    "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[o]", "-map", "[o]",
-                    "-c:a", "libmp3lame", "-b:a", "64k", dest + ".tmp.mp3"], timeout=600, check=True)
-    os.replace(dest + ".tmp.mp3", dest)
+    parts = []
+    for tag, p in (("af", afp), ("en", enp)):
+        w = tmp + "/" + tag + "_n.mp3"
+        try:
+            if _norm_voice(p, w):
+                parts.append(w)
+        except Exception as e:
+            blog("NEWS_PART_ERROR %s %s" % (tag, str(e)[:90]))
+    if not parts:
+        raise RuntimeError("no usable bulletin audio")
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    for w in parts:
+        cmd += ["-i", w]
+    if len(parts) == 2:
+        cmd += ["-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[o]", "-map", "[o]"]
+    else:
+        cmd += ["-map", "0:a"]
+    out = dest + ".tmp.mp3"
+    cmd += ["-c:a", "libmp3lame", "-b:a", "64k", "-ar", "44100", "-ac", "1", out]
+    subprocess.run(cmd, timeout=600, check=True)
+    if not os.path.exists(out) or os.path.getsize(out) < 2000:
+        raise RuntimeError("bulletin output empty")
+    os.replace(out, dest)
     try:
         publish_song(name)
     except Exception as e:
         blog("NEWS_PUBLISH_ERROR " + str(e)[:100])
-    blog("NEWS_BUILT " + name)
+    blog("NEWS_BUILT " + name + " parts=%d" % len(parts))
+
 
 def news_worker():
     """Fifty minutes past each weekday hour, prepare the next hour's bulletin."""
