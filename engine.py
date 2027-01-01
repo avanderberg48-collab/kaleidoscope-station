@@ -769,7 +769,9 @@ def make_bulletin(hour):
         cmd += ["-map", "0:a"]
     out = dest + ".tmp.mp3"
     cmd += ["-c:a", "libmp3lame", "-b:a", "64k", "-ar", "44100", "-ac", "1", out]
-    subprocess.run(cmd, timeout=600, check=True)
+    r = subprocess.run(cmd, timeout=600, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("ffmpeg join failed: " + (r.stderr or "").strip()[-220:])
     if not os.path.exists(out) or os.path.getsize(out) < 2000:
         raise RuntimeError("bulletin output empty")
     os.replace(out, dest)
@@ -781,8 +783,11 @@ def make_bulletin(hour):
 
 
 def news_worker():
-    """Fifty minutes past each weekday hour, prepare the next hour's bulletin."""
+    """Fifty minutes past each weekday hour, prepare the next hour's bulletin.
+    If building fails we try again the next minute (up to four tries), so one
+    bad minute never costs the whole hour's news."""
     while True:
+        mk = ""
         try:
             t = _sast()
             nxt = (t.tm_hour + 1) % 24
@@ -791,8 +796,23 @@ def news_worker():
                 if not os.path.exists(mk):
                     open(mk, "w").write(str(time.time()))
                     make_bulletin(nxt)
+                    mk = ""
         except Exception as e:
-            blog("NEWS_GEN_ERROR " + str(e)[:150])
+            blog("NEWS_GEN_ERROR " + str(e)[:200])
+            try:
+                if mk and os.path.exists(mk):
+                    tries_f = mk + ".tries"
+                    n = 0
+                    if os.path.exists(tries_f):
+                        n = int(open(tries_f).read().strip() or "0")
+                    n += 1
+                    open(tries_f, "w").write(str(n))
+                    if n < 4:
+                        os.remove(mk)   # try again next minute
+                    else:
+                        blog("NEWS_GEN_GAVE_UP hour=%d tries=%d" % (nxt, n))
+            except Exception:
+                pass
         time.sleep(60)
 
 def filter_program(songs):
